@@ -18,7 +18,9 @@ def iter_files(root: Path, include_extensions: tuple[str, ...]):
         current = stack.pop()
         try:
             with os.scandir(current) as entries:
-                for entry in entries:
+                sorted_entries = sorted(entries, key=lambda entry: entry.name)
+                child_dirs: list[Path] = []
+                for entry in sorted_entries:
                     path = Path(entry.path)
                     if is_excluded_name(path):
                         continue
@@ -26,12 +28,13 @@ def iter_files(root: Path, include_extensions: tuple[str, ...]):
                         if entry.is_symlink():
                             continue
                         if entry.is_dir(follow_symlinks=False):
-                            stack.append(path)
+                            child_dirs.append(path)
                             continue
                         if entry.is_file(follow_symlinks=False) and should_include_file(path, include_extensions):
                             yield path
                     except OSError:
                         continue
+                stack.extend(reversed(child_dirs))
         except PermissionError:
             continue
 

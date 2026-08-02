@@ -87,6 +87,27 @@ def test_scan_verbose_prints_started_included_files_only(tmp_path: Path) -> None
     assert "Processing:" not in plain.output
 
 
+def test_scan_verbose_processes_files_in_name_order(tmp_path: Path) -> None:
+    root = tmp_path / "sd"
+    scan_dir = root / "DCIM" / "DJI_001"
+    write_file(scan_dir / "DJI_20250216211727_0010_D.MP4", b"10")
+    write_file(scan_dir / "DJI_20250216195645_0003_D.MP4", b"03")
+    write_file(scan_dir / "DJI_20250216195609_0002_D.MP4", b"02")
+    write_file(scan_dir / "DJI_20250216181722_0001_D.MP4", b"01")
+
+    runner.invoke(app, ["cache", "init", str(root)])
+    result = runner.invoke(app, ["scan", "-v", str(scan_dir)])
+
+    assert result.exit_code == 0
+    processing_lines = [line for line in result.output.splitlines() if line.startswith("Processing:")]
+    assert processing_lines == [
+        "Processing: DCIM/DJI_001/DJI_20250216181722_0001_D.MP4",
+        "Processing: DCIM/DJI_001/DJI_20250216195609_0002_D.MP4",
+        "Processing: DCIM/DJI_001/DJI_20250216195645_0003_D.MP4",
+        "Processing: DCIM/DJI_001/DJI_20250216211727_0010_D.MP4",
+    ]
+
+
 def test_discovery_reports_multiple_caches(tmp_path: Path) -> None:
     root = tmp_path / "sd"
     nested = root / "DCIM"
