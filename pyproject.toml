@@ -3,6 +3,7 @@ name = "fileverify"
 version = "0.1.0"
 description = "Verify removable media contents against cached file hashes."
 readme = "README.md"
+license = "MIT"
 requires-python = ">=3.12"
 dependencies = [
     "blake3>=1.0.0",
