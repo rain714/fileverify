@@ -1,15 +1,15 @@
 from __future__ import annotations
 
+from collections.abc import Callable
 import os
 import sqlite3
 from pathlib import Path
-from collections.abc import Callable
 
 from . import cache
 from .filters import is_excluded_name, should_include_file
 from .hashing import hash_file
 from .lock import exclusive_lock
-from .models import HASH_ALGORITHM, CacheLocation, ScanStats
+from .models import HASH_ALGORITHM, CacheLocation, ScanFileEvent, ScanStats
 
 
 def iter_files(root: Path, include_extensions: tuple[str, ...]):
@@ -43,6 +43,7 @@ def scan_path(
     path: Path,
     location: CacheLocation,
     on_file_start: Callable[[str], None] | None = None,
+    on_file_event: Callable[[ScanFileEvent], None] | None = None,
 ) -> ScanStats:
     path = path.resolve()
     if not path.is_dir():
@@ -79,6 +80,8 @@ def scan_path(
                         ).fetchone()
                         if existing is not None:
                             cache_hits += 1
+                            if on_file_event is not None:
+                                on_file_event(ScanFileEvent(relative_path, "cache_hit"))
                             connection.execute(
                                 "UPDATE files SET last_seen_scan_id = ? WHERE relative_path = ?",
                                 (scan_id, relative_path),
@@ -86,10 +89,30 @@ def scan_path(
                             connection.commit()
                             continue
 
-                        content_hash = hash_file(file_path)
+                        if on_file_event is not None:
+                            on_file_event(ScanFileEvent(relative_path, "hashing", 0))
+
+                        def on_hash_progress(bytes_read: int, total_size: int) -> None:
+                            if on_file_event is None:
+                                return
+                            on_file_event(
+                                ScanFileEvent(
+                                    relative_path,
+                                    "hashing",
+                                    _progress_percent(bytes_read, total_size),
+                                )
+                            )
+
+                        content_hash = hash_file(
+                            file_path,
+                            on_progress=on_hash_progress if on_file_event is not None else None,
+                            total_size=stat_before.st_size,
+                        )
                         stat_after = file_path.stat()
                         if stat_before.st_size != stat_after.st_size or stat_before.st_mtime_ns != stat_after.st_mtime_ns:
                             errors += 1
+                            if on_file_event is not None:
+                                on_file_event(ScanFileEvent(relative_path, "error"))
                             upsert_error(
                                 connection,
                                 relative_path,
@@ -102,6 +125,8 @@ def scan_path(
                             continue
 
                         files_hashed += 1
+                        if on_file_event is not None:
+                            on_file_event(ScanFileEvent(relative_path, "hashed"))
                         upsert_complete(
                             connection,
                             relative_path,
@@ -112,6 +137,8 @@ def scan_path(
                         )
                     except OSError as exc:
                         errors += 1
+                        if on_file_event is not None:
+                            on_file_event(ScanFileEvent(relative_path, "error"))
                         upsert_error(
                             connection,
                             relative_path,
@@ -144,6 +171,12 @@ def scan_path(
                 errors=errors,
                 interrupted=interrupted,
             )
+
+
+def _progress_percent(bytes_read: int, total_size: int) -> int:
+    if total_size <= 0:
+        return 100
+    return min(100, max(0, int(bytes_read * 100 / total_size)))
 
 
 def upsert_complete(

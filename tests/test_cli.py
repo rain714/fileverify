@@ -75,9 +75,12 @@ def test_scan_verbose_prints_started_included_files_only(tmp_path: Path) -> None
     runner.invoke(app, ["cache", "init", str(root)])
     verbose = runner.invoke(app, ["scan", "-v", str(root / "DCIM" / "DJI_001")])
     plain = runner.invoke(app, ["scan", str(root / "DCIM" / "DJI_001")])
+    cached = runner.invoke(app, ["scan", "-v", str(root / "DCIM" / "DJI_001")])
 
     assert verbose.exit_code == 0
-    assert "Processing: DCIM/DJI_001/a.MP4" in verbose.output
+    assert "Processing: DCIM/DJI_001/a.MP4 [hashing 0%]" in verbose.output
+    assert "Processing: DCIM/DJI_001/a.MP4 [hashing 100%]" in verbose.output
+    assert "Processing: DCIM/DJI_001/a.MP4 [hashed]" in verbose.output
     assert str(included) not in verbose.output
     assert "ignored.txt" not in verbose.output
     assert ".DS_Store" not in verbose.output
@@ -85,6 +88,9 @@ def test_scan_verbose_prints_started_included_files_only(tmp_path: Path) -> None
     assert "manual.MP4" not in verbose.output
     assert plain.exit_code == 0
     assert "Processing:" not in plain.output
+    assert cached.exit_code == 0
+    assert "Processing: DCIM/DJI_001/a.MP4 [cache hit]" in cached.output
+    assert "[hashing" not in cached.output
 
 
 def test_scan_verbose_processes_files_in_name_order(tmp_path: Path) -> None:
@@ -100,11 +106,17 @@ def test_scan_verbose_processes_files_in_name_order(tmp_path: Path) -> None:
 
     assert result.exit_code == 0
     processing_lines = [line for line in result.output.splitlines() if line.startswith("Processing:")]
-    assert processing_lines == [
-        "Processing: DCIM/DJI_001/DJI_20250216181722_0001_D.MP4",
-        "Processing: DCIM/DJI_001/DJI_20250216195609_0002_D.MP4",
-        "Processing: DCIM/DJI_001/DJI_20250216195645_0003_D.MP4",
-        "Processing: DCIM/DJI_001/DJI_20250216211727_0010_D.MP4",
+    seen_paths: list[str] = []
+    for line in processing_lines:
+        relative_path = line.removeprefix("Processing: ").rsplit(" [", maxsplit=1)[0]
+        if not seen_paths or seen_paths[-1] != relative_path:
+            seen_paths.append(relative_path)
+
+    assert seen_paths == [
+        "DCIM/DJI_001/DJI_20250216181722_0001_D.MP4",
+        "DCIM/DJI_001/DJI_20250216195609_0002_D.MP4",
+        "DCIM/DJI_001/DJI_20250216195645_0003_D.MP4",
+        "DCIM/DJI_001/DJI_20250216211727_0010_D.MP4",
     ]
 
 

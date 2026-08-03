@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Literal
 
 
 SCHEMA_VERSION = "1"
@@ -29,6 +30,13 @@ class ScanStats:
     files_hashed: int = 0
     errors: int = 0
     interrupted: bool = False
+
+
+@dataclass(frozen=True)
+class ScanFileEvent:
+    relative_path: str
+    status: Literal["hashing", "cache_hit", "hashed", "error"]
+    percent: int | None = None
 
 
 @dataclass(frozen=True)

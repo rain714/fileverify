@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import sys
 from pathlib import Path
 from typing import Optional
 
@@ -18,6 +19,7 @@ from .errors import (
     MultipleCachesFoundError,
 )
 from .filters import normalize_extensions
+from .models import ScanFileEvent
 from .scanner import scan_path
 
 app = typer.Typer(help="Verify file contents using cached BLAKE3 hashes.")
@@ -51,16 +53,14 @@ def scan(
         help="Print each included file when scan processing starts.",
     ),
 ) -> None:
+    reporter = VerboseScanReporter() if verbose else None
     try:
         location, warnings = resolve_cache_for_path(path, cache_root)
         for warning in warnings:
             typer.echo(warning, err=True)
-        on_file_start = (
-            (lambda relative_path: typer.echo(f"Processing: {relative_path}", err=True))
-            if verbose
-            else None
-        )
-        stats = scan_path(path, location, on_file_start=on_file_start)
+        stats = scan_path(path, location, on_file_event=reporter)
+        if reporter is not None:
+            reporter.finish()
     except MultipleCachesFoundError as exc:
         typer.echo("Multiple valid caches found:", err=True)
         for candidate in exc.candidates:
@@ -136,3 +136,43 @@ def compare(
 
 def main() -> None:
     app()
+
+
+class VerboseScanReporter:
+    def __init__(self) -> None:
+        self._stream = sys.stderr
+        self._is_tty = self._stream.isatty()
+        self._line_open = False
+        self._last_events: dict[str, tuple[str, int | None]] = {}
+
+    def __call__(self, event: ScanFileEvent) -> None:
+        key = (event.status, event.percent)
+        if self._last_events.get(event.relative_path) == key:
+            return
+        self._last_events[event.relative_path] = key
+
+        message = f"Processing: {event.relative_path} [{_event_label(event)}]"
+        if self._is_tty:
+            self._stream.write(f"\r\033[K{message}")
+            self._line_open = event.status == "hashing"
+            if not self._line_open:
+                self._stream.write("\n")
+            self._stream.flush()
+            return
+
+        typer.echo(message, err=True)
+
+    def finish(self) -> None:
+        if self._is_tty and self._line_open:
+            self._stream.write("\n")
+            self._stream.flush()
+            self._line_open = False
+
+
+def _event_label(event: ScanFileEvent) -> str:
+    if event.status == "cache_hit":
+        return "cache hit"
+    if event.status == "hashing":
+        percent = 0 if event.percent is None else event.percent
+        return f"hashing {percent}%"
+    return event.status
